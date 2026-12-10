@@ -1,14 +1,25 @@
 import { useEffect, useState } from "react";
+import Head from "next/head";
 import * as satellite from "satellite.js";
 import {
   SAT_INFO,
   computePasses,
   compass,
-  fmtDir,
 } from "../lib/satellites";
 
 function fmtTime(d) {
   return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+function fmtTimeRange(start, end) {
+  const startTime = fmtTime(start);
+  const endTime = fmtTime(end);
+  const startPeriod = startTime.slice(-2);
+  const endPeriod = endTime.slice(-2);
+  if (startPeriod === endPeriod) {
+    return `${startTime.slice(0, -3)} – ${endTime}`;
+  }
+  return `${startTime} – ${endTime}`;
 }
 
 function fmtDate(d) {
@@ -64,6 +75,9 @@ function PassCard({ p, next }) {
         <div>
           <h2>{p.name}</h2>
           <div className="sub">{info.fullName || ""}</div>
+          <div className="visible-time">
+            Visible {fmtDate(p.start)} · {fmtTimeRange(p.start, p.end)}
+          </div>
         </div>
         {next && <span className="badge">NEXT UP</span>}
       </div>
@@ -75,11 +89,11 @@ function PassCard({ p, next }) {
             {compass(p.maxAz)} <span className="arrow">→</span> {compass(p.endAz)}
           </div>
           <div className="dir-detail">
-            rises {fmtDir(p.startAz)} · highest {fmtDir(p.maxAz)} · sets {fmtDir(p.endAz)}
+            rises in the {compass(p.startAz)} · peaks in the {compass(p.maxAz)} · sets in the {compass(p.endAz)}
           </div>
 
           <div className="stats">
-            <div><span>max elevation</span><strong>{Math.round(p.maxEl)}°</strong></div>
+            <div><span>highest point</span><strong>{Math.round(p.maxEl)}° up</strong></div>
             <div><span>duration</span><strong>{mins} min</strong></div>
             {p.speedKmh && <div><span>speed</span><strong>{Math.round(p.speedKmh).toLocaleString()} km/h</strong></div>}
             {p.altKm && <div><span>altitude</span><strong>{Math.round(p.altKm)} km</strong></div>}
@@ -102,9 +116,6 @@ function PassCard({ p, next }) {
         </div>
       </div>
 
-      <div className="when">
-        {fmtDate(p.start)} · {fmtTime(p.start)} – {fmtTime(p.end)}
-      </div>
     </li>
   );
 }
@@ -133,10 +144,14 @@ export default function Home() {
 
   return (
     <main>
+      <Head>
+        <title>OVERHEAD — satellites over St. George</title>
+        <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+      </Head>
       <div className="stars" />
       <header>
         <h1>OVERHEAD</h1>
-        <p>Satellites over St. George, UT · next 24 hours · above 10°</p>
+        <p>Satellites you can spot over St. George, UT · next 24 hours</p>
       </header>
       {error && <p className="msg">{error}</p>}
       {!passes && !error && <p className="msg">Scanning the sky…</p>}
@@ -205,6 +220,7 @@ export default function Home() {
         }
         h2 { margin: 0; font-size: 1.5rem; }
         .sub { color: #94a3b8; font-size: 0.9rem; margin-top: 2px; }
+        .visible-time { color: #67e8f9; font-weight: 700; margin-top: 6px; }
         .badge {
           background: linear-gradient(90deg, #7dd3fc, #a78bfa);
           color: #0f172a;
