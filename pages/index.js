@@ -2,10 +2,19 @@ import { useEffect, useState } from "react";
 import Head from "next/head";
 import * as satellite from "satellite.js";
 import {
+  OBSERVER,
   SAT_INFO,
   computePasses,
   compass,
 } from "../lib/satellites";
+
+const ST_GEORGE = {
+  place: "St. George, UT",
+  latitude: 37.0965,
+  longitude: -113.5683,
+  observer: OBSERVER,
+  isDefault: true,
+};
 
 function fmtTime(d) {
   return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -123,24 +132,97 @@ function PassCard({ p, next }) {
 export default function Home() {
   const [passes, setPasses] = useState(null);
   const [error, setError] = useState(null);
+  const [location, setLocation] = useState(ST_GEORGE);
+  const [placeQuery, setPlaceQuery] = useState("");
+  const [locationError, setLocationError] = useState(null);
+  const [searching, setSearching] = useState(false);
+
+  async function searchPlace(event) {
+    event.preventDefault();
+    const query = placeQuery.trim();
+    if (!query) return;
+    setSearching(true);
+    setLocationError(null);
+    try {
+      const response = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`
+      );
+      if (!response.ok) throw new Error("search failed");
+      const results = await response.json();
+      if (!results.length) throw new Error("place not found");
+      const result = results[0];
+      const latitude = Number(result.lat);
+      const longitude = Number(result.lon);
+      const place = result.name || result.display_name.split(",")[0].trim();
+      setLocation({
+        place,
+        latitude,
+        longitude,
+        observer: {
+          latitude: satellite.degreesToRadians(latitude),
+          longitude: satellite.degreesToRadians(longitude),
+          height: 0.8,
+        },
+        isDefault: false,
+      });
+      setPlaceQuery("");
+    } catch {
+      setLocationError("could not find that place");
+    } finally {
+      setSearching(false);
+    }
+  }
+
+  function useMyLocation() {
+    if (!navigator.geolocation) {
+      setLocationError("location is not available in this browser");
+      return;
+    }
+    setLocationError(null);
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        setLocation({
+          place: "your location",
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+          observer: {
+            latitude: satellite.degreesToRadians(coords.latitude),
+            longitude: satellite.degreesToRadians(coords.longitude),
+            height: 0.8,
+          },
+          isDefault: false,
+        });
+      },
+      () => setLocationError("could not access your location")
+    );
+  }
 
   useEffect(() => {
+    let cancelled = false;
+    setPasses(null);
+    setError(null);
     fetch("/api/tle")
       .then((r) => r.json())
       .then((tles) => {
+        if (cancelled) return;
         const now = new Date();
         const all = [];
         for (const tle of tles) {
           if (!tle.line1 || !tle.line2) continue;
           const satrec = satellite.twoline2satrec(tle.line1, tle.line2);
-          const found = computePasses(satrec, now, 24);
+          const found = computePasses(satrec, now, 24, location.observer);
           for (const p of found) all.push({ ...p, name: tle.name });
         }
         all.sort((a, b) => a.start - b.start);
         setPasses(all);
       })
-      .catch(() => setError("could not load satellite data"));
-  }, []);
+      .catch(() => {
+        if (!cancelled) setError("could not load satellite data");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [location]);
 
   return (
     <main>
@@ -151,7 +233,27 @@ export default function Home() {
       <div className="stars" />
       <header>
         <h1>OVERHEAD</h1>
-        <p>Satellites you can spot over St. George, UT · next 24 hours</p>
+        <p>Satellites you can spot over {location.place} · next 24 hours</p>
+        <form className="location-form" onSubmit={searchPlace}>
+          <input
+            value={placeQuery}
+            onChange={(event) => setPlaceQuery(event.target.value)}
+            placeholder="Another place? e.g. Las Vegas, NV"
+            aria-label="Search for another place"
+          />
+          <button type="submit" disabled={searching}>
+            {searching ? "Searching…" : "Search"}
+          </button>
+          <button type="button" className="secondary" onClick={useMyLocation}>
+            Use my location
+          </button>
+        </form>
+        {!location.isDefault && (
+          <button type="button" className="back-link" onClick={() => setLocation(ST_GEORGE)}>
+            Back to St. George
+          </button>
+        )}
+        {locationError && <p className="location-error">{locationError}</p>}
       </header>
       {error && <p className="msg">{error}</p>}
       {!passes && !error && <p className="msg">Scanning the sky…</p>}
@@ -202,6 +304,47 @@ export default function Home() {
           color: transparent;
         }
         header p { color: #94a3b8; margin: 6px 0 0; }
+        .location-form {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 8px;
+          margin-top: 16px;
+        }
+        .location-form input {
+          flex: 1 1 220px;
+          min-width: 0;
+          border: 1px solid #334155;
+          border-radius: 8px;
+          padding: 10px 12px;
+          background: #0f172a;
+          color: #e2e8f0;
+          font: inherit;
+        }
+        .location-form input::placeholder { color: #64748b; }
+        .location-form input:focus { outline: 2px solid #67e8f9; outline-offset: 1px; }
+        .location-form button, .back-link {
+          border: 0;
+          border-radius: 8px;
+          padding: 10px 13px;
+          background: #67e8f9;
+          color: #082f49;
+          cursor: pointer;
+          font: inherit;
+          font-weight: 700;
+        }
+        .location-form button:disabled { cursor: wait; opacity: 0.7; }
+        .location-form .secondary {
+          background: #1e293b;
+          color: #bae6fd;
+          border: 1px solid #334155;
+        }
+        .back-link {
+          background: none;
+          color: #67e8f9;
+          padding: 8px 0 0;
+          font-size: 0.9rem;
+        }
+        .location-error { color: #fda4af; margin: 8px 0 0; font-size: 0.9rem; }
         .msg { color: #94a3b8; }
         ul { list-style: none; padding: 0; margin: 0; position: relative; }
         .card {
